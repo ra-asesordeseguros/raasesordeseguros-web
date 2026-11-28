@@ -138,15 +138,16 @@
     const form = event.target;
     if (!quoteForm(form)) return;
 
+    event.preventDefault();
+    if (form.dataset.captacionProcesada === "1") return;
+    form.dataset.captacionProcesada = "1";
+
     send("quote_submit", {
       form_name: formName(form),
       form_location: sectionName(form),
       transport_type: "fetch_then_formsubmit",
     });
 
-    if (form.dataset.captacionProcesada === "1") return;
-    event.preventDefault();
-    form.dataset.captacionProcesada = "1";
 
     const data = new FormData(form);
     const touch = firstTouch();
@@ -171,22 +172,37 @@
       utm_term: touch.utm_term || "",
     };
 
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const body = JSON.stringify(payload);
     try {
-      const response = await fetch(CAPTACION_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (!response.ok) console.error("CAPT-011 ingreso web rechazado", response.status);
-    } catch (error) {
-      console.error("CAPT-011 ingreso web no disponible", error);
+      for (let intento = 0; intento < 2; intento++) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), intento === 0 ? 3000 : 1500);
+        try {
+          const response = await fetch(CAPTACION_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            signal: controller.signal,
+          });
+          if (response.ok) break;
+          console.error("CAPT-011 ingreso web rechazado", response.status);
+          if (response.status < 500 && response.status !== 408) break;
+        } catch (error) {
+          console.error("CAPT-011 ingreso web no disponible", error);
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
     } finally {
-      window.clearTimeout(timer);
-      // Conserva FormSubmit como respaldo de entrega al productor aunque el CRM falle.
       HTMLFormElement.prototype.submit.call(form);
     }
   }, true);
+
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      document.querySelectorAll("form[data-captacion-procesada]").forEach((form) => {
+        delete form.dataset.captacionProcesada;
+      });
+    }
+  });
 })();
